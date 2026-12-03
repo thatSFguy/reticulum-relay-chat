@@ -142,3 +142,17 @@ func TestTheNotificationIdentitySitsBesideTheHubIdentity(t *testing.T) {
 		t.Errorf("empty config: LXMFIdentityFile() = %q, want %q", got, want)
 	}
 }
+
+// Destination stamps (SPEC §4.7) are kept beside the hub identity they
+// are derived from, so a hub whose identity_path points into a data
+// directory does not leave its stamp cache in whatever directory it
+// happened to be started from.
+func TestStampsSitBesideTheHubIdentity(t *testing.T) {
+	h := HubConfig{IdentityPath: "/srv/rrc/state/hub_identity"}
+	if got, want := h.StampDir(), "/srv/rrc/state/stamps"; got != want {
+		t.Errorf("StampDir() = %q, want %q", got, want)
+	}
+	if got, want := (HubConfig{}).StampDir(), "stamps"; got != want {
+		t.Errorf("empty config: StampDir() = %q, want %q", got, want)
+	}
+}

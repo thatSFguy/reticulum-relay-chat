@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"log"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/thatSFguy/reticulum-go/lxmf"
+	"github.com/thatSFguy/reticulum-go/rns"
 	"github.com/thatSFguy/reticulum-relay-chat/internal/config"
 )
 
@@ -31,7 +33,21 @@ func newTestService(t *testing.T, h config.HubConfig) *Service {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
+	// New starts the SPEC §4.7 stamp grinds in the background, and each
+	// one finishes by writing its stamp into cfg.StampDir — inside
+	// t.TempDir. Wait for them, or the write races TempDir's cleanup.
+	waitForStamp(t, svc.identity, hubAspect)
+	if svc.lxmfIdentity != nil {
+		waitForStamp(t, svc.lxmfIdentity, lxmf.FullName())
+	}
 	return svc
+}
+
+func waitForStamp(t *testing.T, id *rns.Identity, fullName string) {
+	t.Helper()
+	if _, err := rns.DestinationStamp(context.Background(), id, fullName); err != nil {
+		t.Fatalf("destination stamp for %s: %v", fullName, err)
+	}
 }
 
 // The two destinations must not share a key.

@@ -137,10 +137,17 @@ func newLXMFNotifier(s *Service) (*lxmfNotifier, error) {
 // discards it in silence. It also cannot reply or return a delivery
 // proof, which the direct route blocks on.
 //
-// The app_data is the §4.3 form: display name, and a nil stamp_cost
-// because this destination is an outbox, not an inbox — it has no
-// inbound traffic to price, and asking senders to grind proof-of-work
-// at a hub that will not read their replies would be dishonest.
+// The app_data is the SPEC §4.3 form (the LXMF 1.3 four-element array
+// since reticulum-go v0.9): display name, and no stamp_cost because this
+// destination is an outbox, not an inbox — it has no inbound traffic to
+// price, and asking senders to grind proof-of-work at a hub that will
+// not read their replies would be dishonest.
+//
+// It is built by lxmf.BuildDeliveryAnnounce so the §4.7 trailer
+// declares DeliveryLinkCost (3.25), the cost lxmf.NewDelivery enforces
+// on inbound link requests (§6.1.1). A bare BuildAnnounceWithContext
+// would announce RNS's default 12.5, so senders would grind four times
+// the work an LXMF destination asks for.
 //
 // It is signed by s.lxmfIdentity, not the hub identity. The two
 // destinations used to share one key, which left a client free to store
@@ -157,7 +164,7 @@ func (s *Service) buildDeliveryAnnounce(context byte) (*rns.Packet, error) {
 	if err != nil {
 		return nil, fmt.Errorf("lxmf announce app_data: %w", err)
 	}
-	return rns.BuildAnnounceWithContext(s.lxmfIdentity, lxmf.FullName(), appData, nil, context)
+	return lxmf.BuildDeliveryAnnounce(s.lxmfIdentity, appData, context)
 }
 
 // announceDelivery broadcasts that announce. Called wherever the hub
