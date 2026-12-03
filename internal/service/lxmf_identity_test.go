@@ -36,18 +36,10 @@ func newTestService(t *testing.T, h config.HubConfig) *Service {
 	// New starts the SPEC §4.7 stamp grinds in the background, and each
 	// one finishes by writing its stamp into cfg.StampDir — inside
 	// t.TempDir. Wait for them, or the write races TempDir's cleanup.
-	waitForStamp(t, svc.identity, hubAspect)
-	if svc.lxmfIdentity != nil {
-		waitForStamp(t, svc.lxmfIdentity, lxmf.FullName())
+	if err := rns.WaitDestinationStamps(context.Background()); err != nil {
+		t.Fatalf("destination stamps: %v", err)
 	}
 	return svc
-}
-
-func waitForStamp(t *testing.T, id *rns.Identity, fullName string) {
-	t.Helper()
-	if _, err := rns.DestinationStamp(context.Background(), id, fullName); err != nil {
-		t.Fatalf("destination stamp for %s: %v", fullName, err)
-	}
 }
 
 // The two destinations must not share a key.
