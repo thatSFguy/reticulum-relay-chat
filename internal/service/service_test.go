@@ -122,15 +122,34 @@ func TestAnObservedLinkCloseReapsTheSessionImmediately(t *testing.T) {
 // already unwinding — rnsLink.Close calls CloseLink, which is what
 // fires this callback. Acting again would re-enter state the first pass
 // has not finished with.
+//
+// The callback cannot tell us it was ours: CloseLink reports TIMEOUT,
+// the same byte the watchdog sends (SPEC §6.7.4). This used to compare
+// against TeardownLocalClosed, which CloseLink never reported and
+// reticulum-go no longer reports at all, so it never matched. What
+// marks a local close is that rnsLink.Close has already dropped the
+// session before CloseLink fires the callback.
 func TestALocalCloseDoesNotReenterTeardown(t *testing.T) {
+	var logged bytes.Buffer
 	svc := closeTestService(t)
+	svc.log = log.New(&logged, "", 0)
 	linkID := bytes.Repeat([]byte{0x5B}, rns.IdentityHashLen)
-	svc.sessionFor(linkID)
+	sess := svc.sessionFor(linkID)
 
-	svc.onLinkClosed(linkID, rns.TeardownLocalClosed)
+	// Stand in for CloseLink's synchronous callback: no Active link
+	// exists in this test, so the LinkManager has nothing to report.
+	link := &rnsLink{svc: svc, linkID: linkID}
+	svc.dropSession(linkID) // what rnsLink.Close does before CloseLink
+	svc.onLinkClosed(linkID, rns.TeardownTimeout)
+	if strings.Contains(logged.String(), "closing session now") {
+		t.Errorf("our own close was treated as a peer departure: %q", logged.String())
+	}
 
-	if got := sessionCount(svc); got != 1 {
-		t.Errorf("session count = %d; a local close reaped the session from under its own teardown", got)
+	// And the real path end to end: Session.Close -> rnsLink.Close.
+	sess.Close()
+	link.Close()
+	if got := sessionCount(svc); got != 0 {
+		t.Errorf("session count = %d after a local close, want 0", got)
 	}
 }
 

@@ -155,8 +155,8 @@ func (p *propNodes) OnAnnounce(a *rns.Announce) {
 
 	switch {
 	case prev == nil && usable:
-		p.log.Printf("lxmf: heard propagation node %s (stamp_cost=%d transfer_limit=%dKB)",
-			key[:8], info.StampCost, info.PerTransferLimitKB)
+		p.log.Printf("lxmf: heard propagation node %s (stamp_cost=%g transfer_limit=%dKB)",
+			key[:8], info.ExactStampCost, info.PerTransferLimitKB)
 	case prev == nil:
 		p.log.Printf("lxmf: ignoring propagation node %s — %s", key[:8], reason)
 	case prev.usable != usable && !usable:
@@ -180,9 +180,12 @@ func acceptable(info *lxmf.PropagationNodeInfo) (bool, string) {
 	if !info.Enabled {
 		return false, "not accepting messages"
 	}
-	if info.StampCost > lxmf.MaxPropagationStampCost {
-		return false, fmt.Sprintf("demands stamp_cost %d above local limit %d",
-			info.StampCost, lxmf.MaxPropagationStampCost)
+	// The exact, possibly fractional cost (LXMF 1.3 announces it in
+	// [7][0]); StampCost is only its ceiling. It is what SendPropagated
+	// grinds at and checks against the same cap (SPEC §5.7.2, §5.8.5).
+	if info.ExactStampCost > lxmf.MaxPropagationStampCost {
+		return false, fmt.Sprintf("demands stamp_cost %g above local limit %d",
+			info.ExactStampCost, lxmf.MaxPropagationStampCost)
 	}
 	if info.PerTransferLimitKB > 0 && info.PerTransferLimitKB < minTransferLimitKB {
 		return false, fmt.Sprintf("per-transfer limit %dKB is implausibly small",

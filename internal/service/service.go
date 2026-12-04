@@ -27,6 +27,19 @@ import (
 // name_hash = SHA-256("rrc.hub")[:10] = ac9fd3a81e4036f86e1d.
 const hubAspect = "rrc.hub"
 
+// hubLinkCost is the SPEC §6.1.1 link-request stamp cost the rrc.hub
+// destination requires of inbound LINKREQUESTs, and announces in its
+// §4.7 trailer so initiators know what to grind.
+//
+// It is upstream's LR_COST, which is what an RNS 1.6.2 destination
+// requires when it sets no cost of its own — so it is also what rrcd,
+// the Python hub, asks. Named here rather than left to the library's
+// nil default because the responder and the announce must agree: a
+// client grinds what the announce says, and a request that misses what
+// RegisterLocal enforces is refused with no LRPROOF, which the client
+// sees as an ordinary establishment timeout. One value, used for both.
+const hubLinkCost = rns.LRCost
+
 // LINKIDENTIFY (SPEC §6.7.6) is no longer parsed here.
 //
 // reticulum-go >= v0.4.0 handles context 0xFB inside the Transport —
@@ -134,10 +147,22 @@ func New(cfg *config.Config, logger *log.Logger) (*Service, error) {
 	// back after an offline mention notification.
 	svc.hub.SetDestHash(svc.destHash)
 
+	// SPEC §4.7: every announce carries a destination stamp, and the
+	// first one takes seconds to grind. Persist it beside the identity
+	// so a restart reuses it, and start grinding now rather than at the
+	// first announce. Set before newLXMFNotifier, whose lxmf.NewDelivery
+	// prepares the lxmf.delivery stamp through the same store.
+	rns.SetDestinationStampStore(rns.FileDestinationStampStore{Dir: cfg.Hub.StampDir()})
+	rns.PrepareDestinationStamp(id, hubAspect)
+
+	linkCost := hubLinkCost
 	if err := svc.transport.RegisterLocal(&rns.LocalDestination{
 		DestHash:      svc.destHash,
 		Identity:      id,
 		BuildAnnounce: svc.buildAnnounce,
+		// SPEC §6.1.1: what inbound link requests must be stamped at.
+		// buildAnnounce announces the same value.
+		LinkCost: &linkCost,
 		// RRC carries no opportunistic DATA (spec §17.5) — all traffic
 		// rides Links. A non-link DATA packet to the hub destination is
 		// unexpected; log and drop it. OnPacket is required by
@@ -260,7 +285,10 @@ func (s *Service) buildAnnounce(context byte) (*rns.Packet, error) {
 	if err != nil {
 		return nil, fmt.Errorf("rrc.hub app_data: %w", err)
 	}
-	return rns.BuildAnnounceWithContext(s.identity, hubAspect, appData, nil, context)
+	// Announce the link cost RegisterLocal enforces (SPEC §4.7, §6.1.1).
+	linkCost := hubLinkCost
+	return rns.BuildAnnounceWithOptions(s.identity, hubAspect, appData, nil, context,
+		rns.AnnounceOptions{LinkCost: &linkCost})
 }
 
 func (s *Service) announceOnce() {
@@ -456,14 +484,16 @@ func (s *Service) bindPeer(linkID, pubKey []byte) {
 // still found by polling. Presence remains an estimate; this narrows
 // the window rather than closing it, which is why
 // hub.mentionLivenessProven is still load-bearing.
+//
+// A close we made ourselves is recognised by its session already being
+// gone, not by the reason byte. rnsLink.Close drops the session before
+// it calls CloseLink, and CloseLink is what fires this callback — with
+// TIMEOUT, indistinguishable from the watchdog's. The reason cannot say
+// "we did it" either way: reticulum-go reported an out-of-table 0x00
+// for a local close through v0.9.0, now reports DESTINATION_CLOSED by
+// role as upstream does (SPEC §6.7.4), and CloseLink never reported
+// either, so the check this replaced never matched.
 func (s *Service) onLinkClosed(linkID []byte, reason byte) {
-	// A local close is our own doing, and the session teardown that
-	// decided on it is already unwinding — rnsLink.Close calls
-	// CloseLink, which is what got us here. Re-entering would be a
-	// second pass over state the first has not finished with.
-	if reason == rns.TeardownLocalClosed {
-		return
-	}
 	key := hex.EncodeToString(linkID)
 	s.mu.Lock()
 	sess := s.sessions[key]
@@ -564,8 +594,11 @@ type rnsLink struct {
 func (l *rnsLink) Send(frame []byte) error { return l.svc.sendOnLink(l.linkID, frame) }
 
 func (l *rnsLink) Close() {
-	l.svc.transport.LinkManager().CloseLink(l.linkID)
+	// Drop the session FIRST. CloseLink fires the link-closed callback
+	// synchronously, and an absent session is how onLinkClosed knows
+	// this close is ours and its teardown is already unwinding.
 	l.svc.dropSession(l.linkID)
+	l.svc.transport.LinkManager().CloseLink(l.linkID)
 }
 
 func (l *rnsLink) PeerIdentityHash() []byte { return l.svc.peerIdentity(l.linkID) }

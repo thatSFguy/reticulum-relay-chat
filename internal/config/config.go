@@ -5,6 +5,7 @@ package config
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -502,6 +503,26 @@ func (h HubConfig) LXMFIdentityFile() string {
 		base = "hub_identity"
 	}
 	return base + ".lxmf"
+}
+
+// StampDir is where the hub keeps the SPEC §4.7 destination stamps for
+// the destinations it announces: a "stamps" directory beside the hub
+// identity.
+//
+// Every announce has carried a stamp since RNS 1.6.2, and grinding one
+// takes seconds of every CPU. The stamp depends only on the destination,
+// so it is worth keeping: without a store each restart re-grinds it
+// before the first announce, and a hub that restarts often spends that
+// time unreachable. It sits beside the identity because it is derived
+// from it, and is as durable as the directory the operator already backs
+// up. Files are keyed by destination hash, so several hubs sharing one
+// working directory share the directory without colliding.
+func (h HubConfig) StampDir() string {
+	base := strings.TrimSpace(h.IdentityPath)
+	if base == "" {
+		base = "hub_identity"
+	}
+	return filepath.Join(filepath.Dir(base), "stamps")
 }
 
 // LXMFName is the display name for the hub's lxmf.delivery announce:

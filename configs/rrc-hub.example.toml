@@ -41,6 +41,11 @@ None of it needs a special client - your existing one already speaks everything 
 # With mention_lxmf on the hub keeps a SECOND identity beside this one,
 # for its notification address only — see lxmf_identity_path. Back up
 # both, or clients lose the hub and recipients lose the sender.
+#
+# A "stamps" directory is also created beside it, holding each announced
+# destination's proof-of-work stamp (every announce has carried one
+# since RNS 1.6.2). It is a cache: losing it costs a few seconds of CPU
+# at the next start, not an address.
 identity_path = "hub_identity"
 
 # RNS destination aspect the hub announces under. (default "rrc.hub")

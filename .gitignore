@@ -30,6 +30,7 @@ hub_identity*
 /rooms.toml
 /klines.txt
 /history/
+/stamps/
 
 # Agent / AI config files — local to the developer, not pushed.
 AGENTS.md

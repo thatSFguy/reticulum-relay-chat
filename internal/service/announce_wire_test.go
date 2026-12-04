@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/fxamacker/cbor/v2"
+	"github.com/thatSFguy/reticulum-go/lxmf"
 	"github.com/thatSFguy/reticulum-go/rns"
 	"github.com/thatSFguy/reticulum-relay-chat/internal/config"
 )
@@ -97,6 +98,16 @@ func (c *captureIface) announcedKeyFor(t *testing.T, destHash []byte) []byte {
 // offset is the exact mistake SPEC §4.5 warns about.
 func (c *captureIface) announcedAppDataFor(t *testing.T, destHash []byte) []byte {
 	t.Helper()
+	return c.announceFor(t, destHash).AppData
+}
+
+// announceFor returns the parsed announce for destHash with its SPEC
+// §4.7 stamp checked, which is what strips the 18-byte stamp trailer off
+// AppData and records the link cost it declares. A receiver does the
+// same before it reads app_data, so asserting on the raw bytes would
+// test something no peer ever sees.
+func (c *captureIface) announceFor(t *testing.T, destHash []byte) *rns.Announce {
+	t.Helper()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, f := range c.frames {
@@ -111,7 +122,10 @@ func (c *captureIface) announcedAppDataFor(t *testing.T, destHash []byte) []byte
 		if err != nil {
 			t.Fatalf("announce for %x does not parse: %v", destHash, err)
 		}
-		return a.AppData
+		if st := a.CheckStamp(testAnnounceStampValue); st != rns.AnnounceStampValid {
+			t.Fatalf("announce for %x carries no valid §4.7 stamp (status %v)", destHash, st)
+		}
+		return a
 	}
 	t.Fatalf("%x was never announced", destHash)
 	return nil
@@ -154,6 +168,39 @@ func TestTheHubAnnounceCarriesTheCborAppDataMap(t *testing.T) {
 	}
 	if v, ok := got["v"].(uint64); !ok || v != 1 {
 		t.Errorf("app_data v = %v (%T), want 1", got["v"], got["v"])
+	}
+}
+
+// Each announce must declare the SPEC §6.1.1 link cost its destination
+// enforces. The two are set in different places — the §4.7 trailer by
+// the announce builder, the requirement by RegisterLocal — and a client
+// grinds what the announce says. If they drift, every link request
+// misses and is refused with no LRPROOF, which the client sees only as
+// an establishment timeout.
+func TestEachAnnounceDeclaresTheLinkCostItsDestinationEnforces(t *testing.T) {
+	svc := newTestService(t, notifyingConfig(t.TempDir()))
+	cap := newCaptureIface()
+	svc.transport.AddInterface(cap)
+
+	svc.announceOnce()
+	svc.announceDelivery()
+
+	for _, tc := range []struct {
+		name string
+		dest []byte
+		want float64
+	}{
+		{"rrc.hub", svc.destHash, hubLinkCost},
+		{"lxmf.delivery", svc.lxmfDest, lxmf.DeliveryLinkCost},
+	} {
+		a := cap.announceFor(t, tc.dest)
+		if a.LinkCost == nil {
+			t.Errorf("%s announce declares no link cost", tc.name)
+			continue
+		}
+		if *a.LinkCost != tc.want {
+			t.Errorf("%s announces link cost %g, want %g", tc.name, *a.LinkCost, tc.want)
+		}
 	}
 }
 

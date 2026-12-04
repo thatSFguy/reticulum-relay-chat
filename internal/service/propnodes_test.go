@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"math"
 	"testing"
 	"time"
 
@@ -161,6 +162,43 @@ func TestSelectRejectsUnusableParameters(t *testing.T) {
 			}
 		})
 	}
+}
+
+// An LXMF 1.3.2 node announces the eight-element form (SPEC §5.8.5):
+// ceilings in [5], the real fractional costs in [7]. Its default cost,
+// 22.5, must not be mistaken for a value over our cap, and a node
+// whose exact cost IS over it must be refused even though no ceiling
+// says so more loudly than [7].
+func TestSelectReadsTheLXMF13FractionalCost(t *testing.T) {
+	node13 := func(exact float64) nodeFixture {
+		n := fakeNode(t, true, 0, 0)
+		b, err := msgpack.Marshal([]any{
+			false, time.Now().Unix(), true, 0, 0,
+			[]any{int(math.Ceil(exact)), 3, 24}, nil,
+			[]any{exact, 3.0, 23.2},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		n.appData = b
+		return n
+	}
+	t.Run("upstream default 22.5 is usable", func(t *testing.T) {
+		now := time.Now()
+		n := node13(22.5)
+		p := trackerWith(t, &now, map[byte]time.Duration{0: time.Hour}, n)
+		if got := p.Select(1); len(got) != 1 {
+			t.Fatal("a node at LXMF 1.3.2's default cost was not selected")
+		}
+	})
+	t.Run("exact cost above our cap is refused", func(t *testing.T) {
+		now := time.Now()
+		n := node13(lxmf.MaxPropagationStampCost + 0.5)
+		p := trackerWith(t, &now, map[byte]time.Duration{0: time.Hour}, n)
+		if got := p.Select(1); len(got) != 0 {
+			t.Fatal("selected a node whose exact stamp cost is above our cap")
+		}
+	})
 }
 
 // Reachability is what actually broke the live test ("LRPROOF did not
